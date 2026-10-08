@@ -21,7 +21,10 @@ PlasmoidItem {
 
     property TaskManager.TasksModel tasksModel
     property real widgetHeight: (vertical ? width : height)
-    property real elementHeight: widgetHeight - plasmoid.configuration.widgetMargins * 2
+    // Never negative: with margins larger than half the panel, the loaders of the icon and
+    // the spacer would take over their size and drop their bindings, so they would stay
+    // collapsed once the margins are smaller again.
+    property real elementHeight: Math.max(0, widgetHeight - plasmoid.configuration.widgetMargins * 2)
     property real buttonMargins: plasmoid.configuration.widgetButtonsMargins
     property real buttonHeight: elementHeight
     property real buttonWidth: (plasmoid.configuration.widgetButtonsAspectRatio) / 100 * (buttonHeight - buttonMargins * 2)
@@ -378,7 +381,9 @@ PlasmoidItem {
             // width and fades out.
             Layout.minimumWidth: plasmoid.configuration.windowTitleMinimumWidth * (1 - root.appMenuTitleCollapse)
             Layout.maximumWidth: {
-                if (hideEmpty) {
+                // An empty title hides, unless it fills the free space: then it keeps it,
+                // or the widgets next to it would jump whenever no window is active.
+                if (hideEmpty && !plasmoid.configuration.widgetFillWidth) {
                     return 0;
                 }
                 if (root.appMenuTitleCollapse > 0) {

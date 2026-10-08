@@ -53,7 +53,8 @@ Item {
 
     Accessible.role: Accessible.Button
     Accessible.name: Kirigami.MnemonicData.plainTextLabel
-    Accessible.description: i18nc("@info:usagetip", "Open a menu")
+    // The string of the stock Global Menu, translated in its catalog
+    Accessible.description: i18ndc("plasma_applet_org.kde.plasma.appmenu", "@info:usagetip", "Open a menu")
     Accessible.onPressAction: activated()
 
     HoverHandler {

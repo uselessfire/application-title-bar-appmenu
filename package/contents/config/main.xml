@@ -75,7 +75,7 @@
                 <choice name="GenericAppName" />
                 <choice name="AlwaysUndefined" />
             </choices>
-            <default>2</default>
+            <default>1</default>
         </entry>
 
         <entry name="windowTitleMinimumWidth" type="Int">
@@ -106,7 +106,7 @@
                 <choice name="GenericAppName" />
                 <choice name="AlwaysUndefined" />
             </choices>
-            <default>2</default>
+            <default>1</default>
         </entry>
         <entry name="windowTitleHorizontalAlignment" type="Enum">
             <choices>

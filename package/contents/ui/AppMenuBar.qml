@@ -96,6 +96,10 @@ Item {
         // from under the clip instead of being squeezed.
         width: implicitWidth
         spacing: 0
+        // Like the stock Global Menu: in right-to-left languages the first entry is on the
+        // right, where the controller also expects it for the arrow keys. Only the order of
+        // the entries: mirroring would also move the row to the other end of the element.
+        layoutDirection: Application.layoutDirection
 
         Accessible.role: Accessible.MenuBar
         Accessible.name: i18n("Application menu")
@@ -124,7 +128,9 @@ Item {
                 down: appMenuBar.widget.appMenuCurrentIndex === index
                 menuIsOpen: appMenuBar.widget.appMenuOpen
                 mnemonicsVisible: appMenuBar.widget.appMenuAltPressed
-                onActivated: appMenuBar.widget.appMenuController.trigger(this, index)
+                // Through the widget: while the bar is still being revealed, the menu opens
+                // once the buttons stopped moving.
+                onActivated: appMenuBar.widget.appMenuActivate(index)
                 onSwitchRequested: appMenuBar.widget.appMenuController.switchTo(index)
             }
         }

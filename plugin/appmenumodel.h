@@ -9,6 +9,7 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <QElapsedTimer>
 #include <QList>
 #include <QPointer>
 #include <qqmlregistration.h>
@@ -60,7 +61,9 @@ public:
 
     /**
      * Switches to the menu exported at @p serviceName / @p menuObjectPath.
-     * Empty values clear the menu. Passing the current pair again does nothing.
+     * Empty values clear the menu. Passing the current pair again does nothing, unless
+     * the application answered without a menu: then it is asked again, at most every
+     * few seconds.
      */
     Q_INVOKABLE void setMenu(const QString &serviceName, const QString &menuObjectPath);
 
@@ -80,7 +83,13 @@ public:
     /// the application, like the one of the search entry, are left alone.
     void refreshMenu(QMenu *menu);
 
-    /// Returns the row of the top level entry whose submenu contains @p action.
+    /// Tells the application that @p menu, e.g. a proxy menu that showed the actions of a
+    /// top level entry, is not shown any more. Menus that do not come from the
+    /// application are left alone.
+    void menuClosed(QMenu *menu);
+
+    /// Returns the row of the top level entry that is @p action or whose menus show it,
+    /// or -1.
     int rowForAction(QAction *action) const;
 
 Q_SIGNALS:
@@ -100,6 +109,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    bool isApplicationMenu(const QMenu *menu) const;
     void setMenuAvailable(bool available);
     void scheduleReset();
     void resetModel();
@@ -118,9 +128,13 @@ private:
     QString m_serviceName;
     QString m_menuObjectPath;
     bool m_menuAvailable = false;
+    // The application answered for the menu of the current address, maybe without entries
+    bool m_menuAnswered = false;
     bool m_resetPending = false;
     bool m_searchEnabled = false;
     int m_lastCount = 0;
+    // When the missing menu of the current address was asked for again
+    QElapsedTimer m_missingMenuRetry;
 
     QDBusServiceWatcher *const m_serviceWatcher;
     std::unique_ptr<AtbDBusMenu::DBusMenuImporter> m_importer;

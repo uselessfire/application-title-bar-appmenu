@@ -216,6 +216,10 @@ void AtbAppMenuController::openMenu(QQuickItem *button, int index, Activation ac
                          << m_currentIndex;
 
     if (m_sourceAction != action) {
+        if (m_proxyMenu->isVisible()) {
+            // The popup stays open for another entry, the menu of the application closes.
+            m_model->menuClosed(m_proxyMenu.get());
+        }
         restoreSourceMenu();
         m_sourceAction = action;
         m_sourceMenu = sourceMenu;
@@ -249,36 +253,86 @@ void AtbAppMenuController::openMenu(QQuickItem *button, int index, Activation ac
         const QPoint shift = m_proxyMenu->pos() - position;
         m_styleOffset = shift.manhattanLength() <= MaxStyleOffset ? shift : QPoint();
     }
+    followButton(button);
     focusLeadingWidget();
 
     setCurrentIndex(index);
 }
 
+void AtbAppMenuController::followButton(QQuickItem *button)
+{
+    // The button may move while its menu is open, e.g. when the title before the menu bar
+    // or a widget before this one changes its width. The panel renders a frame then.
+    if (m_followedWindow != button->window()) {
+        if (m_followedWindow) {
+            disconnect(m_followedWindow, &QQuickWindow::afterAnimating, this, &AtbAppMenuController::onPanelFrame);
+        }
+        m_followedWindow = button->window();
+        connect(m_followedWindow, &QQuickWindow::afterAnimating, this, &AtbAppMenuController::onPanelFrame);
+    }
+    m_followedRect = globalRect(button);
+}
+
+void AtbAppMenuController::unfollowButton()
+{
+    // Without an open menu, the frames of the panel are none of our business.
+    if (m_followedWindow) {
+        disconnect(m_followedWindow, &QQuickWindow::afterAnimating, this, &AtbAppMenuController::onPanelFrame);
+    }
+    m_followedWindow = nullptr;
+}
+
+void AtbAppMenuController::onPanelFrame()
+{
+    if (!m_proxyMenu || !m_proxyMenu->isVisible()) {
+        return;
+    }
+    QQuickItem *button = buttonForIndex(m_currentIndex);
+    if (!button || button->window() != m_followedWindow) {
+        return;
+    }
+    const QRectF rect = globalRect(button);
+    if (rect != m_followedRect) {
+        m_followedRect = rect;
+        scheduleReposition();
+    }
+}
+
+QRectF AtbAppMenuController::globalRect(QQuickItem *button)
+{
+    const QRectF sceneRect = button->mapRectToScene(QRectF(0, 0, button->width(), button->height()));
+    return QRectF(button->window()->mapToGlobal(sceneRect.topLeft()), sceneRect.size());
+}
+
 void AtbAppMenuController::focusLeadingWidget()
 {
     // The search entry starts with its field: typing goes there right away. QMenu itself
-    // only focuses such a widget when it is reached with the arrow keys.
+    // only focuses such a widget when it is reached with the arrow keys. Only this field:
+    // a menu of the application may start with a section title, which is a widget too.
     const auto actions = m_proxyMenu->actions();
     auto *widgetAction = actions.isEmpty() ? nullptr : qobject_cast<QWidgetAction *>(actions.constFirst());
-    QWidget *widget = widgetAction ? widgetAction->defaultWidget() : nullptr;
-    if (!widget || widget->parentWidget() != m_proxyMenu.get() || widget->focusPolicy() == Qt::NoFocus) {
+    auto *field = widgetAction ? qobject_cast<QLineEdit *>(widgetAction->defaultWidget()) : nullptr;
+    if (!field || field->parentWidget() != m_proxyMenu.get()) {
         return;
     }
     // The arrow keys then go on from the field to the results.
     m_proxyMenu->setActiveAction(widgetAction);
-    widget->setFocus(Qt::PopupFocusReason);
-    if (auto *field = qobject_cast<QLineEdit *>(widget)) {
-        // Typing replaces the last query, whose results are shown meanwhile.
-        field->selectAll();
-        // Left and Right at the ends of the text switch menus, see eventFilter().
-        field->installEventFilter(this);
-    }
+    field->setFocus(Qt::PopupFocusReason);
+    // Typing replaces the last query, whose results are shown meanwhile.
+    field->selectAll();
+    // Left and Right at the ends of the text switch menus, see eventFilter().
+    field->installEventFilter(this);
 }
 
-int AtbAppMenuController::switchStep(int key) const
+int AtbAppMenuController::switchStep(const QKeyEvent *event) const
 {
+    // Not with a modifier, which may mean something else to the application.
+    if ((event->modifiers() & ~Qt::KeypadModifier) != Qt::NoModifier) {
+        return 0;
+    }
     // Left goes to the previous menu and Right to the next one, the other way round in a
     // right-to-left layout.
+    const int key = event->key();
     const bool rightToLeft = m_proxyMenu->layoutDirection() == Qt::RightToLeft;
     if (key == (rightToLeft ? Qt::Key_Right : Qt::Key_Left)) {
         return -1;
@@ -319,6 +373,11 @@ void AtbAppMenuController::ensureProxyMenu()
 void AtbAppMenuController::onMenuAboutToHide()
 {
     qCDebug(ATB_APPMENU) << "Menu about to hide, current" << m_currentIndex;
+    // The importer only tells the application about the menus it shows itself.
+    if (m_model) {
+        m_model->menuClosed(m_proxyMenu.get());
+    }
+    unfollowButton();
     setCurrentIndex(-1);
     // QMenu emits aboutToHide before it triggers the chosen action, so the menu must not
     // be modified now. Give the actions back once it is really gone, unless it was
@@ -350,7 +409,8 @@ void AtbAppMenuController::scheduleReposition()
             closeMenu();
             return;
         }
-        if (QQuickItem *button = buttonForIndex(m_currentIndex)) {
+        QQuickItem *button = buttonForIndex(m_currentIndex);
+        if (button && button->window() && button->window()->screen()) {
             m_proxyMenu->move(popupPosition(button) + m_styleOffset);
         }
     });
@@ -417,8 +477,8 @@ void AtbAppMenuController::restoreSourceMenu()
 QPoint AtbAppMenuController::popupPosition(QQuickItem *button) const
 {
     QQuickWindow *window = button->window();
-    const QRectF sceneRect = button->mapRectToScene(QRectF(0, 0, button->width(), button->height()));
-    const QRect buttonRect(window->mapToGlobal(sceneRect.topLeft().toPoint()), sceneRect.size().toSize());
+    const QRectF rect = globalRect(button);
+    const QRect buttonRect(rect.topLeft().toPoint(), rect.size().toSize());
     const bool rightToLeft = QGuiApplication::layoutDirection() == Qt::RightToLeft;
 
     m_proxyMenu->setProperty("_breeze_menu_seamless_edges", QVariant::fromValue(Qt::Edges(m_popupEdge)));
@@ -513,11 +573,7 @@ bool AtbAppMenuController::eventFilter(QObject *watched, QEvent *event)
         if (event->type() != QEvent::KeyPress || !m_proxyMenu || field->parentWidget() != m_proxyMenu.get() || field->hasSelectedText()) {
             return false;
         }
-        const auto *keyEvent = static_cast<QKeyEvent *>(event);
-        if ((keyEvent->modifiers() & ~Qt::KeypadModifier) != Qt::NoModifier) {
-            return false;
-        }
-        const int step = switchStep(keyEvent->key());
+        const int step = switchStep(static_cast<QKeyEvent *>(event));
         if ((step < 0 && field->cursorPosition() == 0) || (step > 0 && field->cursorPosition() == field->text().size())) {
             switchTo(neighbourIndex(step));
             return true;
@@ -582,7 +638,7 @@ bool AtbAppMenuController::eventFilter(QObject *watched, QEvent *event)
     }
 
     if (event->type() == QEvent::KeyPress) {
-        const int step = switchStep(static_cast<QKeyEvent *>(event)->key());
+        const int step = switchStep(static_cast<QKeyEvent *>(event));
         if (step < 0) {
             switchTo(neighbourIndex(-1));
             return true;

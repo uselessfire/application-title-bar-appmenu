@@ -47,7 +47,7 @@ Item {
         id: appMenuModel
 
         // Like the stock Global Menu, the search entry is only offered on Wayland.
-        searchEnabled: Utils.isWayland() && plasmoid.configuration.appMenuSearchEnabled
+        searchEnabled: Utils.isWayland() && Plasmoid.configuration.appMenuSearchEnabled
         onRequestActivateIndex: index => backend.widget.appMenuActivate(index)
         // A menu requested before is not the one of another window.
         onMenuChanged: {
@@ -89,8 +89,10 @@ Item {
     Connections {
         target: backend.widget ?? null
         function onAppMenuOpenChanged() {
+            // Not right away: the menu closes before it triggers the chosen entry, which
+            // must still reach the application whose menu is replaced now.
             if (backend.syncPending) {
-                backend.sync();
+                Qt.callLater(backend.sync);
             }
         }
     }
@@ -99,7 +101,7 @@ Item {
         target: Plasmoid.containment
         function onStatusChanged() {
             if (backend.syncPending) {
-                backend.sync();
+                Qt.callLater(backend.sync);
             }
         }
     }

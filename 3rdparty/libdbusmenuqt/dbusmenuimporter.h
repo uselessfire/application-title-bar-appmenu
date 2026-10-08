@@ -52,6 +52,13 @@ public Q_SLOTS:
 
     void updateMenu(QMenu *menu);
 
+    /**
+     * Tells the application that @p menu, which has the id of one of its menus, is not
+     * shown any more ("closed" event). The importer sends it on its own for the menus it
+     * shows, this is for menus shown in their place.
+     */
+    void menuClosed(QMenu *menu);
+
 Q_SIGNALS:
     /**
      * Emitted after a call to updateMenu().

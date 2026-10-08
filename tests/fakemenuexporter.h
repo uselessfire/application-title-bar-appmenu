@@ -31,6 +31,10 @@ public:
         bool submenu = false;
         bool visible = true;
         bool enabled = true;
+        QString iconName;
+        // A section title (x-kde-title), which libdbusmenu-qt exports for the titles of KMenu,
+        // disabled
+        bool title = false;
         QList<Item> children;
     };
 
@@ -55,6 +59,9 @@ public:
     DBusMenuLayoutItem layout(int parentId, int recursionDepth) const;
 
     QList<int> aboutToShowCalls;
+    // Answers AboutToShow for these ids with an update of the top level entries, after
+    // the answer, like libdbusmenu-glib from an idle callback.
+    QList<int> layoutUpdatedOnAboutToShow;
     QList<QPair<int, QString>> events;
     uint revision = 1;
 

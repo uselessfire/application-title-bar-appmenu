@@ -10,6 +10,8 @@
 #include <QObject>
 #include <QPoint>
 #include <QPointer>
+#include <QQuickWindow>
+#include <QRectF>
 #include <qqmlregistration.h>
 
 #include <memory>
@@ -17,6 +19,7 @@
 #include "appmenumodel.h"
 
 class QAction;
+class QKeyEvent;
 class QMenu;
 class QQuickItem;
 
@@ -88,9 +91,13 @@ private:
     };
 
     void openMenu(QQuickItem *button, int index, Activation activation);
+    void followButton(QQuickItem *button);
+    void unfollowButton();
+    void onPanelFrame();
+    static QRectF globalRect(QQuickItem *button);
     void focusLeadingWidget();
     void watchSubmenus(QMenu *menu);
-    int switchStep(int key) const;
+    int switchStep(const QKeyEvent *event) const;
     int neighbourIndex(int step) const;
     QQuickItem *buttonForIndex(int index) const;
     QPoint popupPosition(QQuickItem *button) const;
@@ -110,6 +117,9 @@ private:
     // Whether the compositor closed the menu, e.g. for a click elsewhere
     bool m_closedByCompositor = false;
     bool m_repositionPending = false;
+    // The panel window of the open menu's button, and where that button was last
+    QPointer<QQuickWindow> m_followedWindow;
+    QRectF m_followedRect;
 
     // The proxy shows the actions of m_sourceMenu while it is open. The top level
     // action points to the proxy meanwhile, so the importer keeps updating it.

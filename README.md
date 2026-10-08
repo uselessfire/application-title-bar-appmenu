@@ -34,10 +34,25 @@ element:
 * The global shortcut of the widget opens its first menu.
 * A search entry for the actions of the menu (Wayland only, like in the Global Menu). Once it
   is open, typing goes to its field.
-* All panel edges. The menu is not shown on vertical panels.
+* Top and bottom panels. The menu is not shown on vertical panels.
 
 The widget also works without the compiled menu module, as plain Application Title Bar.
 Its settings then explain how to get the module.
+
+## Fixes to Application Title Bar
+
+Besides the menu, this fork fixes some issues of Application Title Bar 0.10.0:
+
+* The title source *Generic Application name*, the tooltip and the effect conditions on
+  *Generic App Name* used the window title instead of the generic name of the application,
+  e.g. "Text Editor": the widget asked the tasks model for a role that does not exist. The
+  default title source is now *Decoration*, the window title, so the title stays what it
+  was. The tooltip shows the generic name, or the name of an application without one,
+  above the window title.
+* Widget margins larger than half the height of the panel collapsed the window icon and the
+  spacers, which stayed collapsed with smaller margins until Plasma was restarted.
+* With *Fill free space on Panel* and *Hide empty title*, the widget shrank whenever no
+  window was active, and the widgets next to it jumped.
 
 ## Requirements
 
@@ -58,20 +73,28 @@ Its settings then explain how to get the module.
   Applications started before the service was enabled need a restart.
 
 Do not keep the stock Global Menu widget on your panels at the same time: both open their
-menu when an application asks for it with Alt+letter.
+menu when an application asks for it with Alt+letter. The same goes for two copies of this
+widget that show the same window.
 
 ## Installation
 
 ### Arch Linux
 
-Download the package from the [latest release](https://github.com/uselessfire/application-title-bar-appmenu/releases/latest)
-and install it:
+Install [`plasma6-applets-application-title-bar-appmenu`](https://aur.archlinux.org/packages/plasma6-applets-application-title-bar-appmenu)
+from the AUR, for example with an AUR helper:
+
+```bash
+yay -S plasma6-applets-application-title-bar-appmenu
+```
+
+The release workflow publishes every release there. The built package is attached to each
+[release](https://github.com/uselessfire/application-title-bar-appmenu/releases/latest) as well:
 
 ```bash
 sudo pacman -U plasma6-applets-application-title-bar-appmenu-*-x86_64.pkg.tar.zst
 ```
 
-To build the package yourself, use the `PKGBUILD` and the `.install` file attached to the release:
+To build the package without the AUR, use the `PKGBUILD` and the `.install` file attached to the release:
 the release workflow fills in the checksum of the released sources there. Put them in an empty
 directory and run `makepkg -si`. The copy in [`packaging/arch`](packaging/arch/PKGBUILD) has
 `SKIP` instead of the checksum, since it cannot know the checksum of its own release.
@@ -96,7 +119,8 @@ This installs the widget and the menu module for all users.
 ### Widget only
 
 The `.plasmoid` file of a release installs the widget for the current user, **without the
-application menu**:
+application menu**: the menu needs the compiled module, which only the package or a build from
+the sources installs. Without it, the widget works as plain Application Title Bar.
 
 ```bash
 kpackagetool6 -t Plasma/Applet -i application-title-bar-appmenu-*.plasmoid
@@ -122,11 +146,19 @@ Add **Application Title Bar with App Menu** to a panel. In its settings, on the 
   always shown next to the title.
 * **Search**: *Add a search entry* to the menu (Wayland only).
 * **Fill free space on Panel**: the title takes the free space of the panel, up to its
-  *Maximum width*, and all of it reveals the menu. Remove flexible Spacers next to the widget:
-  Plasma gives the free space to them instead.
+  *Maximum width*, and all of it reveals the menu. It keeps the space when the title is
+  empty, e.g. while no window is active, even with *Hide empty title*. Remove flexible
+  Spacers next to the widget: Plasma gives the free space to them instead.
 
 ## Notes
 
+* While the widget runs, applications hide their own menu bars and show them only through
+  it. With the options of the widget that choose the window it shows (*Active task source*
+  and the filters by screen, activity, virtual desktop or maximized windows), a window may
+  have its menu nowhere: put a copy of the widget on every screen that needs one.
+* The menu takes the place of the title when the pointer rests on the widget, which does
+  not happen on a touch screen. There, show the menu permanently next to the title, or open
+  it with the global shortcut of the widget.
 * The Plasma shell may crash with *"tried to set blur region on destroyed surface"* in the
   journal when a translucent menu closes and opens again
   ([KDE bug 522547](https://bugs.kde.org/show_bug.cgi?id=522547)). With a style that blurs
@@ -136,12 +168,6 @@ Add **Application Title Bar with App Menu** to a panel. In its settings, on the 
 * Debug output of the menu module can be enabled with `kdebugsettings` (category
   *Application Title Bar AppMenu*) or with
   `QT_LOGGING_RULES="com.github.uselessfire.applicationtitlebar.appmenu*.debug=true"`.
-
-## In case of panel freezes or crashes
-
-Remove the widget from the panel, or remove the local copy of it:
-`kpackagetool6 -t Plasma/Applet -r com.github.uselessfire.application-title-bar-appmenu`.
-Please report the issue.
 
 ## Development
 

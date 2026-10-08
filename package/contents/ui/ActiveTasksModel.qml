@@ -119,8 +119,9 @@ TaskManager.TasksModel {
             excludedFromCapture = tasksModel.data(activeTaskIndex, TaskManager.AbstractTasksModel.IsExcludedFromCapture) || false;
             active = tasksModel.data(activeTaskIndex, TaskManager.AbstractTasksModel.IsActive) || false;
             appName = tasksModel.data(activeTaskIndex, TaskManager.AbstractTasksModel.AppName);
-            genericAppName = tasksModel.data(activeTaskIndex, TaskManager.AbstractTasksModel.GenericAppName);
-            decoration = tasksModel.data(activeTaskIndex, TaskManager.AbstractTasksModel.Decoration);
+            genericAppName = tasksModel.data(activeTaskIndex, TaskManager.AbstractTasksModel.GenericName);
+            // The title of the window, as in its decoration.
+            decoration = tasksModel.data(activeTaskIndex, Qt.DisplayRole);
             icon = tasksModel.data(activeTaskIndex, Qt.DecorationRole);
             appMenuServiceName = tasksModel.data(activeTaskIndex, TaskManager.AbstractTasksModel.ApplicationMenuServiceName) || "";
             appMenuObjectPath = tasksModel.data(activeTaskIndex, TaskManager.AbstractTasksModel.ApplicationMenuObjectPath) || "";

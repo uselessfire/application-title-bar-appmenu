@@ -15,7 +15,11 @@ PlasmaCore.ToolTipArea {
     }
 
     active: showToolTip() && !suppressed
-    mainText: tasksModel.activeWindow.genericAppName || ""
+    // The generic name, or the name of applications without one, above the window title,
+    // which the title element may show only in part.
+    mainText: tasksModel.activeWindow.genericAppName || tasksModel.activeWindow.appName || ""
+    // Not twice, e.g. for a window titled like its application.
+    subText: tasksModel.activeWindow.decoration && tasksModel.activeWindow.decoration !== mainText ? tasksModel.activeWindow.decoration : ""
     icon: tasksModel.activeWindow.icon
 
     property TaskManager.TasksModel tasksModel

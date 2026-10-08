@@ -57,13 +57,30 @@ static QAction *createKdeTitle(QAction *action, QWidget *parent)
     QFont font = titleWidget->font();
     font.setBold(true);
     titleWidget->setFont(font);
-    titleWidget->setIcon(action->icon());
-    titleWidget->setText(action->text());
     titleWidget->setDown(true);
     titleWidget->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
 
     auto *titleAction = new QWidgetAction(parent);
     titleAction->setDefaultWidget(titleWidget);
+    // The title takes over the state of the entry. Later updates of the entry go to the
+    // title action, while the button shows its text and icon. libdbusmenu-qt exports titles
+    // disabled, which keeps the keyboard and mnemonics off them; the button stays enabled
+    // nevertheless, a disabled one would look greyed. QWidgetAction disables it on every
+    // change of the action, right before it emits changed().
+    titleAction->setText(action->text());
+    titleAction->setIcon(action->icon());
+    // What the icon was made from: later updates compare with it.
+    titleAction->setProperty(DBUSMENU_PROPERTY_ICON_NAME, action->property(DBUSMENU_PROPERTY_ICON_NAME));
+    titleAction->setProperty(DBUSMENU_PROPERTY_ICON_DATA_HASH, action->property(DBUSMENU_PROPERTY_ICON_DATA_HASH));
+    titleAction->setVisible(action->isVisible());
+    titleAction->setEnabled(action->isEnabled());
+    const auto showTitle = [titleAction, titleWidget] {
+        titleWidget->setText(titleAction->text());
+        titleWidget->setIcon(titleAction->icon());
+        titleWidget->setEnabled(true);
+    };
+    showTitle();
+    QObject::connect(titleAction, &QAction::changed, titleWidget, showTitle);
     return titleAction;
 }
 
@@ -134,7 +151,14 @@ public:
         updateAction(action, map, map.keys());
 
         if (isKdeTitle) {
-            action = createKdeTitle(action, parent);
+            QAction *title = createKdeTitle(action, parent);
+            // The title replaces the action, which nothing refers to any more: it would stay
+            // a child of the menu as long as the menu exists. With the id, users of the
+            // importer recognize the title as one of its entries.
+            title->setProperty(DBUSMENU_PROPERTY_ID, id);
+            delete action->menu();
+            delete action;
+            action = title;
         }
 
         return action;
@@ -372,6 +396,11 @@ void DBusMenuImporter::slotGetLayoutFinished(QDBusPendingCallWatcher *watcher)
 {
     int parentId = watcher->property(DBUSMENU_PROPERTY_ID).toInt();
     watcher->deleteLater();
+    // The layout is up to date now: a later LayoutUpdated is a real change. Otherwise the
+    // id stays marked whenever no LayoutUpdated follows the answer to AboutToShow, e.g. of
+    // Qt applications, which answer false and announce their changes before answering,
+    // and the update that finally brings the entries of an empty menu is lost.
+    d->m_idsRefreshedByAboutToShow.remove(parentId);
 
     QMenu *menu = d->menuForId(parentId);
 
@@ -443,6 +472,7 @@ void DBusMenuImporter::slotGetLayoutFinished(QDBusPendingCallWatcher *watcher)
             filteredKeys.removeOne(QStringLiteral("type"));
             filteredKeys.removeOne(QStringLiteral("toggle-type"));
             filteredKeys.removeOne(QStringLiteral("children-display"));
+            filteredKeys.removeOne(QStringLiteral("x-kde-title"));
             d->updateAction(*it, dbusMenuItem.properties, filteredKeys);
             // Move the action to the tail so we can keep the order same as the dbus request.
             menu->removeAction(action);
@@ -514,9 +544,8 @@ void DBusMenuImporter::slotAboutToShowDBusCallFinished(QDBusPendingCallWatcher *
     }
 }
 
-void DBusMenuImporter::slotMenuAboutToHide()
+void DBusMenuImporter::menuClosed(QMenu *menu)
 {
-    auto *menu = qobject_cast<QMenu *>(sender());
     Q_ASSERT(menu);
 
     QAction *action = menu->menuAction();
@@ -524,6 +553,14 @@ void DBusMenuImporter::slotMenuAboutToHide()
 
     int id = action->property(DBUSMENU_PROPERTY_ID).toInt();
     d->sendEvent(id, QStringLiteral("closed"));
+}
+
+void DBusMenuImporter::slotMenuAboutToHide()
+{
+    auto *menu = qobject_cast<QMenu *>(sender());
+    Q_ASSERT(menu);
+
+    menuClosed(menu);
 }
 
 void DBusMenuImporter::slotMenuAboutToShow()

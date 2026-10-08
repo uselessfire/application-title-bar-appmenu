@@ -21,6 +21,7 @@
 #include <QQuickWindow>
 #include <QSignalSpy>
 #include <QTest>
+#include <QToolButton>
 #include <QWidgetAction>
 
 #include <memory>
@@ -114,7 +115,8 @@ protected:
     }
 };
 
-// The importer ignores the first update of a layout that it has just refreshed itself.
+// The importer ignores an update of a layout while it refreshes that layout itself after
+// AboutToShow, e.g. of a menu that was just opened.
 void emitLayoutUpdatedTwice(FakeMenuExporter &exporter, int parentId)
 {
     exporter.emitLayoutUpdated(parentId);
@@ -171,6 +173,21 @@ private Q_SLOTS:
     void controllerFocusesSearchField();
     void controllerSwitchesFromSearchField();
     void controllerTriggersSearchResultOnce();
+    void searchSkipsTitlesAndDisabledSubmenus();
+    void searchIgnoresEntriesOfRebuiltMenu();
+    void sameAddressReloadsMissingMenu();
+    void sameAddressWaitsForFirstAnswer();
+    void sameAddressAsksAgainAtMostEveryInterval();
+    void lateMenuNeedsOneUpdate();
+    void lateSubmenuNeedsOneUpdate();
+    void submenusLoadAheadOnce();
+    void emptySubmenuLoadsAheadAgain();
+    void emptySubmenuLoadsAheadAgainAtMostEveryInterval();
+    void rootUpdateLeavesOpenMenuAlone();
+    void sectionTitleFollowsEntry();
+    void controllerSendsClosedEvents();
+    void controllerLeavesSectionTitlesUnfocused();
+    void controllerFollowsMovingButton();
     void controllerAdoptsEntriesAddedWhileOpen();
     void controllerSurvivesRebuildOfOpenEntry();
     void controllerClosesMenuEmptiedWhileOpen();
@@ -425,6 +442,12 @@ void AppMenuTest::controllerOpensAndSwitches()
     QCOMPARE(controller.currentIndex(), 0);
     QTest::keyClick(popup, Qt::Key_Left);
     QCOMPARE(controller.currentIndex(), 1);
+    // Not with a modifier, which may mean something else to the application.
+    QTest::keyClick(popup, Qt::Key_Left, Qt::ControlModifier);
+    QCOMPARE(controller.currentIndex(), 1);
+    QTest::keyClick(popup, Qt::Key_Right, Qt::ShiftModifier);
+    QCOMPARE(controller.currentIndex(), 1);
+    QVERIFY(popup->isVisible());
 
     // Moving the pointer over another button switches as well...
     sendMouseMove(popup, globalCenter(buttons.at(0)));
@@ -777,6 +800,464 @@ void AppMenuTest::controllerTriggersSearchResultOnce()
     QTest::qWait(100);
     QCOMPARE(clicks(21), 1);
     QCOMPARE(clicks(11), 1);
+}
+
+void AppMenuTest::searchSkipsTitlesAndDisabledSubmenus()
+{
+    // File starts with a section title, and Edit has a disabled submenu.
+    FakeMenuExporter::Item root = defaultMenu();
+    FakeMenuExporter::Item title = makeItem(10, QStringLiteral("Recent documents"));
+    title.title = true;
+    title.enabled = false;
+    root.children[0].children.prepend(title);
+    FakeMenuExporter::Item tools = makeItem(22, QStringLiteral("_Tools"), {makeItem(221, QStringLiteral("Recent tool"))});
+    tools.enabled = false;
+    root.children[1].children.append(tools);
+    m_exporter->setRoot(root);
+
+    AtbAppMenuModel model;
+    model.setSearchEnabled(true);
+    model.setMenu(m_exporter->service(), m_exporter->path());
+    QTRY_COMPARE(model.count(), 4);
+    QTRY_COMPARE(model.actionAt(0)->menu()->actions().size(), 3);
+    QTRY_COMPARE(model.actionAt(1)->menu()->actions().size(), 2);
+    QMenu *toolsMenu = model.actionAt(1)->menu()->actions().at(1)->menu();
+    QVERIFY(toolsMenu);
+    model.refreshMenu(toolsMenu);
+    QTRY_COMPARE(toolsMenu->actions().size(), 1);
+
+    // The title replaces its action, which does not stay behind.
+    QMenu *fileMenu = model.actionAt(0)->menu();
+    QVERIFY(qobject_cast<QWidgetAction *>(fileMenu->actions().constFirst()));
+    const auto fileChildren = fileMenu->findChildren<QAction *>(Qt::FindDirectChildrenOnly);
+    QVERIFY(std::none_of(fileChildren.cbegin(), fileChildren.cend(), [](QAction *action) {
+        return !qobject_cast<QWidgetAction *>(action) && action->text() == QStringLiteral("Recent documents");
+    }));
+
+    // Neither the title nor the entries of the disabled submenu are search results.
+    QMenu *searchMenu = model.actionAt(3)->menu();
+    auto *field = qobject_cast<QLineEdit *>(qobject_cast<QWidgetAction *>(searchMenu->actions().constFirst())->defaultWidget());
+    QVERIFY(field);
+    field->setText(QStringLiteral("recent"));
+    QCOMPARE(searchMenu->actions().size(), 2); // the field and the separator
+    field->setText(QStringLiteral("open"));
+    QCOMPARE(searchMenu->actions().size(), 3);
+}
+
+void AppMenuTest::searchIgnoresEntriesOfRebuiltMenu()
+{
+    AtbAppMenuModel model;
+    model.setSearchEnabled(true);
+    model.setMenu(m_exporter->service(), m_exporter->path());
+    QTRY_COMPARE(model.count(), 4);
+    QTRY_COMPARE(model.actionAt(0)->menu()->actions().size(), 2);
+
+    ButtonBar bar(4);
+    QVERIFY(QTest::qWaitForWindowExposed(&bar.window));
+
+    AtbAppMenuController controller;
+    controller.setModel(&model);
+    controller.setButtonGrid(bar.grid);
+
+    // While File is open, the application rebuilds it with new ids. The old File menu is
+    // left behind, with the old entries.
+    controller.trigger(bar.buttons.at(0), 0);
+    QVERIFY(QApplication::activePopupWidget());
+    FakeMenuExporter::Item &file = m_exporter->root().children[0];
+    file.id = 100;
+    file.children = {makeItem(111, QStringLiteral("_Open")), makeItem(112, QStringLiteral("_Quit"))};
+    emitLayoutUpdatedTwice(*m_exporter, 0);
+    QTRY_COMPARE(model.actionAt(0)->property("_dbusmenu_id").toInt(), 100);
+    QTRY_COMPARE(model.actionAt(0)->menu()->actions().size(), 2);
+
+    // Only the entries the application shows now are found, and they belong to File.
+    QMenu *searchMenu = model.actionAt(3)->menu();
+    auto *field = qobject_cast<QLineEdit *>(qobject_cast<QWidgetAction *>(searchMenu->actions().constFirst())->defaultWidget());
+    QVERIFY(field);
+    field->setText(QStringLiteral("open"));
+    QCOMPARE(searchMenu->actions().size(), 3);
+    QAction *result = searchMenu->actions().at(2);
+    QCOMPARE(result->property("_dbusmenu_id").toInt(), 111);
+    QCOMPARE(model.rowForAction(result), 0);
+}
+
+void AppMenuTest::sameAddressReloadsMissingMenu()
+{
+    // The application answers before its menu is ready.
+    m_exporter->setRoot(FakeMenuExporter::Item{});
+    AtbAppMenuModel model;
+    model.setMenu(m_exporter->service(), m_exporter->path());
+    QTest::qWait(300);
+    QVERIFY(!model.menuAvailable());
+    QCOMPARE(model.count(), 0);
+
+    // The menu is ready, but the application does not announce it. The next update of
+    // the window, e.g. of its title, asks again.
+    m_exporter->setRoot(defaultMenu());
+    model.setMenu(m_exporter->service(), m_exporter->path());
+    QTRY_VERIFY(model.menuAvailable());
+    QTRY_COMPARE(model.count(), 3);
+}
+
+void AppMenuTest::sameAddressWaitsForFirstAnswer()
+{
+    // A window that becomes active changes several times in a row. Until the application
+    // answered, its menu is missing only because it is still loading.
+    AtbAppMenuModel model;
+    model.setMenu(m_exporter->service(), m_exporter->path());
+    model.setMenu(m_exporter->service(), m_exporter->path());
+    model.setMenu(m_exporter->service(), m_exporter->path());
+    QTRY_VERIFY(model.menuAvailable());
+    QTest::qWait(200);
+    QCOMPARE(m_exporter->aboutToShowCalls.count(0), 1);
+}
+
+void AppMenuTest::sameAddressAsksAgainAtMostEveryInterval()
+{
+    m_exporter->setRoot(FakeMenuExporter::Item{});
+    AtbAppMenuModel model;
+    model.setMenu(m_exporter->service(), m_exporter->path());
+    QTest::qWait(300);
+    QVERIFY(!model.menuAvailable());
+    const auto calls = m_exporter->aboutToShowCalls.count(0);
+
+    // The first update of the window after the empty answer asks again, the next ones
+    // right after it do not.
+    model.setMenu(m_exporter->service(), m_exporter->path());
+    QTRY_COMPARE(m_exporter->aboutToShowCalls.count(0), calls + 1);
+    QTest::qWait(300);
+    model.setMenu(m_exporter->service(), m_exporter->path());
+    model.setMenu(m_exporter->service(), m_exporter->path());
+    QTest::qWait(300);
+    QCOMPARE(m_exporter->aboutToShowCalls.count(0), calls + 1);
+}
+
+void AppMenuTest::lateMenuNeedsOneUpdate()
+{
+    // Like a Qt application, the exporter answers AboutToShow with false and announces
+    // nothing, while its menu is still empty.
+    m_exporter->setRoot(FakeMenuExporter::Item{});
+    AtbAppMenuModel model;
+    model.setMenu(m_exporter->service(), m_exporter->path());
+    QTRY_VERIFY(m_exporter->aboutToShowCalls.contains(0));
+    QTest::qWait(300);
+    QVERIFY(!model.menuAvailable());
+
+    // Once the menu is ready, a single announcement brings it.
+    m_exporter->setRoot(defaultMenu());
+    m_exporter->emitLayoutUpdated(0);
+    QTRY_VERIFY(model.menuAvailable());
+    QTRY_COMPARE(model.count(), 3);
+}
+
+void AppMenuTest::lateSubmenuNeedsOneUpdate()
+{
+    FakeMenuExporter::Item root;
+    FakeMenuExporter::Item recent = makeItem(1, QStringLiteral("_Recent"));
+    recent.submenu = true;
+    root.children = {recent};
+    m_exporter->setRoot(root);
+    AtbAppMenuModel model;
+    model.setMenu(m_exporter->service(), m_exporter->path());
+    QTRY_COMPARE(model.count(), 1);
+    // The submenu is cached while it is still empty.
+    QTRY_VERIFY(m_exporter->aboutToShowCalls.contains(1));
+    QTest::qWait(300);
+    QVERIFY(model.actionAt(0)->menu()->isEmpty());
+
+    m_exporter->root().children[0].children = {makeItem(11, QStringLiteral("_Document"))};
+    m_exporter->emitLayoutUpdated(1);
+    QTRY_COMPARE(model.actionAt(0)->menu()->actions().size(), 1);
+}
+
+void AppMenuTest::submenusLoadAheadOnce()
+{
+    // The top level entries arrive twice when a menu loads, with the layout and with the
+    // answer to AboutToShow, yet each submenu is asked for once.
+    AtbAppMenuModel model;
+    model.setMenu(m_exporter->service(), m_exporter->path());
+    QTRY_COMPARE(model.count(), 3);
+    QTRY_COMPARE(model.actionAt(0)->menu()->actions().size(), 2);
+    QTest::qWait(300);
+    QCOMPARE(m_exporter->aboutToShowCalls.count(1), 1);
+    QCOMPARE(m_exporter->aboutToShowCalls.count(2), 1);
+
+    // A later update of the top level entries asks only for the new submenu.
+    m_exporter->root().children.append(makeItem(4, QStringLiteral("_View"), {makeItem(41, QStringLiteral("_Zoom"))}));
+    m_exporter->emitLayoutUpdated(0);
+    QTRY_COMPARE(model.count(), 4);
+    QTRY_COMPARE(model.actionAt(3)->menu()->actions().size(), 1);
+    QTest::qWait(300);
+    QCOMPARE(m_exporter->aboutToShowCalls.count(4), 1);
+    QCOMPARE(m_exporter->aboutToShowCalls.count(1), 1);
+    QCOMPARE(m_exporter->aboutToShowCalls.count(2), 1);
+
+    // The menu is loaded anew when its window becomes active again.
+    model.setMenu(QString(), QString());
+    model.setMenu(m_exporter->service(), m_exporter->path());
+    QTRY_COMPARE(m_exporter->aboutToShowCalls.count(1), 2);
+}
+
+void AppMenuTest::emptySubmenuLoadsAheadAgain()
+{
+    // Recent is still empty when it is loaded ahead, and the application fills it later
+    // without telling about it.
+    FakeMenuExporter::Item root = defaultMenu();
+    FakeMenuExporter::Item recent = makeItem(4, QStringLiteral("_Recent"));
+    recent.submenu = true;
+    root.children.append(recent);
+    m_exporter->setRoot(root);
+    AtbAppMenuModel model;
+    model.setMenu(m_exporter->service(), m_exporter->path());
+    QTRY_COMPARE(model.count(), 4);
+    QTRY_VERIFY(m_exporter->aboutToShowCalls.contains(4));
+    QTest::qWait(300);
+    QVERIFY(model.actionAt(3)->menu()->isEmpty());
+
+    // A later update of the top level entries asks for it again: once right away, which
+    // the second arrival of the top level entries while the menu loads may have used up
+    // already, then after an interval of 2 s.
+    QTest::qWait(2000);
+    m_exporter->root().children[3].children = {makeItem(41, QStringLiteral("_Document"))};
+    m_exporter->emitLayoutUpdated(0);
+    QTRY_COMPARE(model.actionAt(3)->menu()->actions().size(), 1);
+}
+
+void AppMenuTest::emptySubmenuLoadsAheadAgainAtMostEveryInterval()
+{
+    // Recent stays empty, and the application answers loading it with an update of its top
+    // level entries, which would load it again right away, and so on.
+    FakeMenuExporter::Item root = defaultMenu();
+    FakeMenuExporter::Item recent = makeItem(4, QStringLiteral("_Recent"));
+    recent.submenu = true;
+    root.children.append(recent);
+    m_exporter->setRoot(root);
+    m_exporter->layoutUpdatedOnAboutToShow = {4};
+    AtbAppMenuModel model;
+    model.setMenu(m_exporter->service(), m_exporter->path());
+    QTRY_COMPARE(model.count(), 4);
+
+    // Loaded, then once more right away, and no more within the interval.
+    QTRY_COMPARE(m_exporter->aboutToShowCalls.count(4), 2);
+    QTest::qWait(1000);
+    QCOMPARE(m_exporter->aboutToShowCalls.count(4), 2);
+
+    // After the interval, the next update asks again, once.
+    QTest::qWait(1200);
+    m_exporter->emitLayoutUpdated(0);
+    QTRY_COMPARE(m_exporter->aboutToShowCalls.count(4), 3);
+    QTest::qWait(500);
+    QCOMPARE(m_exporter->aboutToShowCalls.count(4), 3);
+}
+
+void AppMenuTest::rootUpdateLeavesOpenMenuAlone()
+{
+    AtbAppMenuModel model;
+    setUpModel(model);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    ButtonBar bar(3);
+    QVERIFY(QTest::qWaitForWindowExposed(&bar.window));
+    AtbAppMenuController controller;
+    controller.setModel(&model);
+    controller.setButtonGrid(bar.grid);
+    controller.trigger(bar.buttons.at(0), 0);
+    QVERIFY(QApplication::activePopupWidget());
+    QTest::qWait(300);
+
+    // The open menu was asked for when it opened: an update of the top level entries does
+    // not ask for it again.
+    const auto calls = m_exporter->aboutToShowCalls.count(1);
+    m_exporter->emitLayoutUpdated(0);
+    QTest::qWait(300);
+    QCOMPARE(m_exporter->aboutToShowCalls.count(1), calls);
+    controller.closeMenu();
+}
+
+void AppMenuTest::sectionTitleFollowsEntry()
+{
+    AtbAppMenuModel model;
+    model.setMenu(m_exporter->service(), m_exporter->path());
+    QTRY_COMPARE(model.count(), 3);
+    QMenu *fileMenu = model.actionAt(0)->menu();
+    QTRY_COMPARE(fileMenu->actions().size(), 2);
+    QTest::qWait(300);
+
+    // File gets a section title, hidden at first. Added with a single update, the title
+    // shows the state it was created with.
+    FakeMenuExporter::Item title = makeItem(10, QStringLiteral("Recent documents"));
+    title.title = true;
+    title.enabled = false;
+    title.visible = false;
+    title.iconName = QStringLiteral("document-open");
+    m_exporter->root().children[0].children.prepend(title);
+    m_exporter->emitLayoutUpdated(1);
+    QTRY_COMPARE(fileMenu->actions().size(), 3);
+    auto *titleAction = qobject_cast<QWidgetAction *>(fileMenu->actions().constFirst());
+    QVERIFY(titleAction);
+    auto *button = qobject_cast<QToolButton *>(titleAction->defaultWidget());
+    QVERIFY(button);
+    QVERIFY(!titleAction->isVisible());
+    QCOMPARE(button->text(), QStringLiteral("Recent documents"));
+    // Later updates of the icon compare with what it was made from.
+    QCOMPARE(titleAction->property("_dbusmenu_icon_name").toString(), QStringLiteral("document-open"));
+
+    // The application shows and renames the title with a new layout...
+    m_exporter->root().children[0].children[0].visible = true;
+    m_exporter->root().children[0].children[0].label = QStringLiteral("Recent files");
+    m_exporter->emitLayoutUpdated(1);
+    QTRY_COMPARE(button->text(), QStringLiteral("Recent files"));
+    QVERIFY(titleAction->isVisible());
+    // Disabled like the application exports it, but not greyed.
+    QVERIFY(!titleAction->isEnabled());
+    QVERIFY(button->isEnabled());
+    QCOMPARE(fileMenu->actions().constFirst(), titleAction);
+
+    // ...and with changed properties.
+    AtbDBusMenu::DBusMenuItem update;
+    update.id = 10;
+    update.properties.insert(QStringLiteral("label"), QStringLiteral("Recent things"));
+    update.properties.insert(QStringLiteral("icon-name"), QString());
+    update.properties.insert(QStringLiteral("enabled"), false);
+    m_exporter->emitItemsPropertiesUpdated({update});
+    QTRY_COMPARE(button->text(), QStringLiteral("Recent things"));
+    QVERIFY(titleAction->icon().isNull());
+    QVERIFY(button->icon().isNull());
+    QVERIFY(button->isEnabled());
+}
+
+void AppMenuTest::controllerSendsClosedEvents()
+{
+    AtbAppMenuModel model;
+    model.setSearchEnabled(true);
+    model.setMenu(m_exporter->service(), m_exporter->path());
+    QTRY_COMPARE(model.count(), 4);
+    QTRY_COMPARE(model.actionAt(0)->menu()->actions().size(), 2);
+    QTRY_COMPARE(model.actionAt(1)->menu()->actions().size(), 1);
+
+    ButtonBar bar(4);
+    QVERIFY(QTest::qWaitForWindowExposed(&bar.window));
+
+    AtbAppMenuController controller;
+    controller.setModel(&model);
+    controller.setButtonGrid(bar.grid);
+
+    QTest::qWait(200);
+    m_exporter->events.clear();
+    using Events = QList<QPair<int, QString>>;
+    const QString opened = QStringLiteral("opened");
+    const QString closed = QStringLiteral("closed");
+
+    // Opening, switching and closing: each menu of the application closes once.
+    controller.trigger(bar.buttons.at(0), 0);
+    QTRY_COMPARE(m_exporter->events, Events({{1, opened}}));
+    controller.switchTo(1);
+    QTRY_COMPARE(m_exporter->events, Events({{1, opened}, {1, closed}, {2, opened}}));
+    // The search entry is not a menu of the application.
+    controller.switchTo(3);
+    QTRY_COMPARE(m_exporter->events, Events({{1, opened}, {1, closed}, {2, opened}, {2, closed}}));
+    controller.closeMenu();
+    QTest::qWait(200);
+    QCOMPARE(m_exporter->events.size(), 4);
+
+    // Also when the importer added entries to the open menu, and so connected to it.
+    m_exporter->events.clear();
+    controller.trigger(bar.buttons.at(0), 0);
+    QTRY_COMPARE(m_exporter->events, Events({{1, opened}}));
+    m_exporter->root().children[0].children.append(makeItem(13, QStringLiteral("_Export")));
+    emitLayoutUpdatedTwice(*m_exporter, 1);
+    QPointer<QMenu> popup = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    QVERIFY(popup);
+    QTRY_COMPARE(popup ? popup->actions().size() : -1, 3);
+    controller.closeMenu();
+    QTRY_COMPARE(m_exporter->events.count({1, closed}), 1);
+    QTest::qWait(200);
+    QCOMPARE(m_exporter->events.count({1, closed}), 1);
+
+    // And when it switches to another menu meanwhile: the connection of the importer goes
+    // with the menu of File, and the next menu closes once as well.
+    m_exporter->events.clear();
+    controller.trigger(bar.buttons.at(0), 0);
+    QTRY_COMPARE(m_exporter->events, Events({{1, opened}}));
+    m_exporter->root().children[0].children.append(makeItem(14, QStringLiteral("_Print")));
+    emitLayoutUpdatedTwice(*m_exporter, 1);
+    popup = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    QVERIFY(popup);
+    QTRY_COMPARE(popup ? popup->actions().size() : -1, 4);
+    controller.switchTo(1);
+    QTRY_COMPARE(m_exporter->events, Events({{1, opened}, {1, closed}, {2, opened}}));
+    controller.closeMenu();
+    QTRY_COMPARE(m_exporter->events, Events({{1, opened}, {1, closed}, {2, opened}, {2, closed}}));
+    QTest::qWait(200);
+    QCOMPARE(m_exporter->events.size(), 4);
+}
+
+void AppMenuTest::controllerLeavesSectionTitlesUnfocused()
+{
+    FakeMenuExporter::Item root = defaultMenu();
+    FakeMenuExporter::Item title = makeItem(10, QStringLiteral("Recent documents"));
+    title.title = true;
+    title.enabled = false;
+    root.children[0].children.prepend(title);
+    m_exporter->setRoot(root);
+
+    AtbAppMenuModel model;
+    model.setMenu(m_exporter->service(), m_exporter->path());
+    QTRY_COMPARE(model.count(), 3);
+    QTRY_COMPARE(model.actionAt(0)->menu()->actions().size(), 3);
+
+    ButtonBar bar(3);
+    QVERIFY(QTest::qWaitForWindowExposed(&bar.window));
+
+    AtbAppMenuController controller;
+    controller.setModel(&model);
+    controller.setButtonGrid(bar.grid);
+
+    // A menu that starts with a section title opens like any other.
+    controller.trigger(bar.buttons.at(0), 0);
+    auto *popup = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    QVERIFY(popup);
+    QVERIFY(qobject_cast<QWidgetAction *>(popup->actions().constFirst()));
+    QVERIFY(!popup->activeAction());
+    QWidget *focus = QApplication::focusWidget();
+    QVERIFY(!focus || focus == popup);
+
+    // The keyboard passes over the title, and the arrow keys still switch menus.
+    QTest::keyClick(popup, Qt::Key_Down);
+    QVERIFY(popup->activeAction());
+    QCOMPARE(popup->activeAction()->text(), QStringLiteral("&Open"));
+    QTest::keyClick(popup, Qt::Key_Right);
+    QCOMPARE(controller.currentIndex(), 1);
+
+    controller.closeMenu();
+}
+
+void AppMenuTest::controllerFollowsMovingButton()
+{
+    AtbAppMenuModel model;
+    setUpModel(model);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+
+    ButtonBar bar(3);
+    QVERIFY(QTest::qWaitForWindowExposed(&bar.window));
+
+    AtbAppMenuController controller;
+    controller.setModel(&model);
+    controller.setButtonGrid(bar.grid);
+
+    controller.trigger(bar.buttons.at(1), 1);
+    auto *popup = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    QVERIFY(popup);
+    const QPoint start = popup->pos();
+
+    // The button moves while its menu is open, e.g. because the title before it shrinks.
+    bar.buttons.at(1)->setX(bar.buttons.at(1)->x() - 60);
+    QTRY_COMPARE(popup->pos(), start - QPoint(60, 0));
+
+    controller.closeMenu();
 }
 
 void AppMenuTest::controllerAdoptsEntriesAddedWhileOpen()

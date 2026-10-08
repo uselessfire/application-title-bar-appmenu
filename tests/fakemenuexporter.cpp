@@ -91,6 +91,12 @@ DBusMenuLayoutItem FakeMenuExporter::toLayout(const Item &item, int recursionDep
         layout.properties.insert(QStringLiteral("label"), item.label);
         layout.properties.insert(QStringLiteral("visible"), item.visible);
         layout.properties.insert(QStringLiteral("enabled"), item.enabled);
+        if (!item.iconName.isEmpty()) {
+            layout.properties.insert(QStringLiteral("icon-name"), item.iconName);
+        }
+        if (item.title) {
+            layout.properties.insert(QStringLiteral("x-kde-title"), true);
+        }
     }
     if (item.submenu || item.id == 0) {
         layout.properties.insert(QStringLiteral("children-display"), QStringLiteral("submenu"));
@@ -151,6 +157,14 @@ QDBusVariant FakeMenuAdaptor::GetProperty(int id, const QString &name)
 bool FakeMenuAdaptor::AboutToShow(int id)
 {
     m_exporter->aboutToShowCalls.append(id);
+    if (m_exporter->layoutUpdatedOnAboutToShow.contains(id)) {
+        QMetaObject::invokeMethod(
+            m_exporter,
+            [exporter = m_exporter] {
+                exporter->emitLayoutUpdated(0);
+            },
+            Qt::QueuedConnection);
+    }
     return false;
 }
 
